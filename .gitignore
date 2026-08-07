@@ -1,0 +1,17 @@
+# Frontend and Python dependencies/build output
+node_modules/
+.venv/
+dist/
+__pycache__/
+backend/__pycache__/
+*.py[cod]
+
+# Generated local application state
+data/models/
+data/oral_studio.db
+
+# Private working material and generated recordings
+Content/*
+!Content/.gitkeep
+Recordings/*
+!Recordings/.gitkeep

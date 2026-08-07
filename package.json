@@ -1,0 +1,16 @@
+{
+  "name": "speech-recognition-exam-tester",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "dev:api": "python -m uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "vite": "^7.1.7"
+  }
+}

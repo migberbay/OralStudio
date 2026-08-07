@@ -1,0 +1,9 @@
+fastapi>=0.115,<1.0
+python-multipart>=0.0.20,<1.0
+uvicorn[standard]>=0.30,<1.0
+faster-whisper>=1.2,<2.0
+text2num>=3.0,<4.0
+nvidia-cublas-cu12
+nvidia-cudnn-cu12>=9,<10
+nvidia-cuda-nvrtc-cu12
+nvidia-cuda-runtime-cu12
