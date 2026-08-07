@@ -16,14 +16,28 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     throw 'Windows Package Manager (winget) was not found. Install App Installer from the Microsoft Store, then run install.cmd again.'
 }
 
-if (-not (Get-Command py -ErrorAction SilentlyContinue) -and -not (Get-Command python -ErrorAction SilentlyContinue)) {
+$pythonInstallCandidates = @(
+    (Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe" -File -ErrorAction SilentlyContinue),
+    (Get-ChildItem "$env:ProgramFiles\Python*\python.exe" -File -ErrorAction SilentlyContinue),
+    (Get-ChildItem "${env:ProgramFiles(x86)}\Python*\python.exe" -File -ErrorAction SilentlyContinue)
+) | Where-Object { $_ }
+$pythonLauncherWorks = $false
+$pythonLauncher = Get-Command py.exe -ErrorAction SilentlyContinue
+if ($pythonLauncher) {
+    & $pythonLauncher.Source -3 --version *> $null
+    $pythonLauncherWorks = $LASTEXITCODE -eq 0
+}
+
+if ($pythonInstallCandidates.Count -eq 0 -and -not $pythonLauncherWorks) {
     Write-Host 'Python not found. Installing Python 3.12...' -ForegroundColor Yellow
     winget install --id Python.Python.3.12 --exact --accept-source-agreements --accept-package-agreements
+    if ($LASTEXITCODE -ne 0) { throw 'Python installation failed through winget.' }
 }
 
 if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
     Write-Host 'Node.js not found. Installing the current Node.js LTS...' -ForegroundColor Yellow
     winget install --id OpenJS.NodeJS.LTS --exact --accept-source-agreements --accept-package-agreements
+    if ($LASTEXITCODE -ne 0) { throw 'Node.js installation failed through winget.' }
 }
 
 # winget changes are not visible to the current PowerShell process immediately.
@@ -32,15 +46,30 @@ Get-ChildItem "$env:LOCALAPPDATA\Programs\Python" -Directory -ErrorAction Silent
     Add-ExistingPath $_.FullName
 }
 
-$python = Get-Command py -ErrorAction SilentlyContinue
-if ($python) {
-    $pythonArgs = @('-3')
-    $pythonExecutable = 'py'
+$pythonExecutable = $null
+$pythonArgs = @()
+
+# Do not trust the WindowsApps Microsoft Store execution alias. Resolve the
+# real interpreter installed by winget, even when this process has a stale PATH.
+$pythonCandidates = @(
+    (Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe" -File -ErrorAction SilentlyContinue),
+    (Get-ChildItem "$env:ProgramFiles\Python*\python.exe" -File -ErrorAction SilentlyContinue),
+    (Get-ChildItem "${env:ProgramFiles(x86)}\Python*\python.exe" -File -ErrorAction SilentlyContinue)
+) | Where-Object { $_ } | Sort-Object FullName -Descending
+if ($pythonCandidates.Count -gt 0) {
+    $pythonExecutable = $pythonCandidates[0].FullName
 } else {
-    $python = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $python) { throw 'Python installation was not found. Restart this terminal and run install.cmd again.' }
-    $pythonArgs = @()
-    $pythonExecutable = 'python'
+    $pyCommand = Get-Command py.exe -ErrorAction SilentlyContinue
+    if ($pyCommand) {
+        & $pyCommand.Source -3 --version *> $null
+        if ($LASTEXITCODE -eq 0) {
+            $pythonExecutable = $pyCommand.Source
+            $pythonArgs = @('-3')
+        }
+    }
+}
+if (-not $pythonExecutable) {
+    throw 'A usable Python installation was not found after winget completed. Restart Windows once so the installer can refresh PATH, then run install.cmd again.'
 }
 
 $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
@@ -50,6 +79,9 @@ $venvPython = Join-Path $projectDirectory '.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $venvPython)) {
     Write-Host 'Creating the project Python environment...' -ForegroundColor Yellow
     & $pythonExecutable @pythonArgs -m venv (Join-Path $projectDirectory '.venv')
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $venvPython)) {
+        throw "Could not create the project Python environment using $pythonExecutable."
+    }
 }
 
 Write-Host 'Installing Python dependencies (including CUDA speech inference packages)...' -ForegroundColor Yellow
