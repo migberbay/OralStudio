@@ -36,6 +36,8 @@ CUDA compute capability is checked as well: capability 7.0 or newer uses CUDA FP
 
 `ORAL_STUDIO_WHISPER_MODEL`, `ORAL_STUDIO_WHISPER_DEVICE`, and `ORAL_STUDIO_WHISPER_COMPUTE` are troubleshooting overrides only. Preserve automatic behavior for normal users. GPU transcription is serialised with `_transcription_lock` to prevent concurrent recordings competing for VRAM.
 
+On Windows, `configure_cuda_runtime()` must register CUDA DLL directories from the active virtual environment (`sys.prefix\Lib\site-packages`) as well as user/system site-packages. If CUDA inference fails after model loading, transcription retries with the small CPU INT8 profile and exposes that stage through SSE instead of losing the recording.
+
 ## DOCX section parsing
 
 `parse_docx_sections()` reads `word/document.xml` directly. A section begins when `textbox_title()` finds text in `w:txbxContent` with a run size of at least `w:sz=28` (14 pt). The parser then assigns following normal body paragraphs to that section, until the next title. Text-box content is excluded from normal paragraph extraction.

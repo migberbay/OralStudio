@@ -10,6 +10,7 @@ import site
 import queue
 import threading
 import subprocess
+import sys
 from difflib import SequenceMatcher
 from datetime import datetime, timezone
 from pathlib import Path
@@ -132,13 +133,18 @@ def configure_cuda_runtime() -> None:
     """Expose pip-installed CUDA DLLs to CTranslate2 on Windows."""
     if os.name != "nt":
         return
-    user_site = Path(site.getusersitepackages())
+    package_roots = {Path(site.getusersitepackages()), Path(sys.prefix) / "Lib/site-packages"}
+    try:
+        package_roots.update(Path(directory) for directory in site.getsitepackages())
+    except AttributeError:
+        pass
     dll_directories = []
     for relative in ("nvidia/cublas/bin", "nvidia/cudnn/bin", "nvidia/cuda_nvrtc/bin", "nvidia/cuda_runtime/bin"):
-        directory = user_site / relative
-        if directory.exists():
-            dll_directories.append(str(directory))
-            _cuda_dll_handles.append(os.add_dll_directory(str(directory)))
+        for package_root in package_roots:
+            directory = package_root / relative
+            if directory.exists() and str(directory) not in dll_directories:
+                dll_directories.append(str(directory))
+                _cuda_dll_handles.append(os.add_dll_directory(str(directory)))
     if dll_directories:
         os.environ["PATH"] = os.pathsep.join(dll_directories) + os.pathsep + os.environ.get("PATH", "")
 
@@ -1039,7 +1045,7 @@ def whisper_model():
                 compute_type=WHISPER_COMPUTE_TYPE,
                 download_root=str(MODEL_DIR),
             )
-        except RuntimeError as first_error:
+        except (RuntimeError, OSError, ValueError) as first_error:
             # Protect against driver/backend combinations that report a GPU but
             # reject the selected compute type. Prefer CUDA INT8, then a small
             # CPU model, so a recording never fails solely at model loading.
@@ -1056,7 +1062,7 @@ def whisper_model():
                     WHISPER_SELECTION = selection
                     print(f"Whisper fallback selected: {model_name} / {device} / {compute_type}")
                     break
-                except RuntimeError:
+                except (RuntimeError, OSError, ValueError):
                     continue
             if _whisper_model is None:
                 raise first_error
@@ -1097,6 +1103,7 @@ def transcribe_recording(recording_id: str) -> None:
 
 
 def _transcribe_recording(recording_id: str) -> None:
+    global _whisper_model, WHISPER_MODEL_NAME, WHISPER_DEVICE, WHISPER_COMPUTE_TYPE, WHISPER_SELECTION
     with database_connection() as connection:
         recording = connection.execute(
             """
@@ -1115,16 +1122,31 @@ def _transcribe_recording(recording_id: str) -> None:
         model = whisper_model()
         update_transcription_progress(recording_id, "processing", 5, "Transcribing audio")
         duration = audio_duration_seconds(audio_path)
-        segments, info = model.transcribe(
-            str(audio_path), language="es", beam_size=5, vad_filter=True, condition_on_previous_text=False
-        )
-        transcript_segments = []
-        for segment in segments:
-            if segment.text.strip():
-                transcript_segments.append(segment.text.strip())
-            if duration:
-                progress = 5 + round(min(segment.end / duration, 1) * 85)
-                update_transcription_progress(recording_id, "processing", progress, "Transcribing audio")
+        def collect_transcription(active_model):
+            segments, transcription_info = active_model.transcribe(
+                str(audio_path), language="es", beam_size=5, vad_filter=True, condition_on_previous_text=False
+            )
+            collected = []
+            for segment in segments:
+                if segment.text.strip():
+                    collected.append(segment.text.strip())
+                if duration:
+                    progress = 5 + round(min(segment.end / duration, 1) * 85)
+                    update_transcription_progress(recording_id, "processing", progress, "Transcribing audio")
+            return collected, transcription_info
+
+        try:
+            transcript_segments, info = collect_transcription(model)
+        except Exception as inference_error:
+            error_text = str(inference_error).lower()
+            cuda_failure = WHISPER_DEVICE == "cuda" and any(marker in error_text for marker in ("cublas", "cudnn", "cuda", "float16"))
+            if not cuda_failure:
+                raise
+            update_transcription_progress(recording_id, "processing", 5, "CUDA unavailable; retrying on CPU")
+            _whisper_model = None
+            WHISPER_MODEL_NAME, WHISPER_DEVICE, WHISPER_COMPUTE_TYPE = "small", "cpu", "int8"
+            WHISPER_SELECTION = "CPU fallback after CUDA inference failed"
+            transcript_segments, info = collect_transcription(whisper_model())
         raw_text = " ".join(transcript_segments)
         transcript = cleaned_transcript(raw_text)
         update_transcription_progress(recording_id, "processing", 92, "Comparing with document")
