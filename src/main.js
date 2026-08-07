@@ -76,6 +76,14 @@ function formatDate(value) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
+function formatDuration(value) {
+  const seconds = Math.max(0, Math.round(Number(value) || 0));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = seconds % 60;
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}` : `${minutes}:${String(remainder).padStart(2, '0')}`;
+}
+
 function renderRecordings() {
   if (recordingsError) return `<p class="tree-empty">${escapeHtml(recordingsError)}</p>`;
   const selectedFileId = selectedNode()?.database_id;
@@ -155,16 +163,26 @@ function renderSectionRecordingStatus(recording) {
   return `<button class="section-progress-control${complete ? ' complete' : ''}${failed ? ' failed' : ''}" data-open-recording="${escapeHtml(recording.id)}" aria-label="Open recording status"><span class="section-progress-main"><i><b style="width:${complete || failed ? 100 : progress}%"></b></i><strong>${escapeHtml(status)}</strong></span><small>${escapeHtml(stage)}</small></button>`;
 }
 
+function renderSectionAudioPlayer(recording) {
+  if (!recording) return '';
+  const complete = recording.transcript_status === 'complete';
+  if (!complete) return `<div class="section-audio-player pending"><div class="section-audio-meta"><span>SECTION RECORDING</span><strong>${formatDuration(recording.duration_seconds)}</strong></div>${renderSectionRecordingStatus(recording)}</div>`;
+  const score = Number.isFinite(Number(recording.match_score)) ? `${Math.round(Number(recording.match_score))}% match` : 'Comparison ready';
+  return `<div class="section-audio-player"><div class="section-audio-meta"><div><span>SECTION RECORDING</span><strong>${formatDuration(recording.duration_seconds)}</strong></div><button class="section-comparison-link" data-section-recording="${escapeHtml(recording.id)}">${escapeHtml(score)} · Details</button></div><audio controls preload="metadata" src="${escapeHtml(recording.url)}"></audio></div>`;
+}
+
 function renderParsedDocumentForRecording(document) {
   if (documentLoadingId) return '<div class="document-title"><h2>Loading document...</h2><p>Reading its sections and formatting.</p></div>';
   if (documentError) return `<div class="document-title"><h2>Could not read this document</h2><p>${escapeHtml(documentError)}</p></div>`;
   if (!document) return '';
   if (!document.sections.length) return '<div class="document-title"><h2>No section titles found</h2><p>This DOCX does not contain any 14 pt text-box section headings.</p></div>';
-  return `<div class="document-title parsed-document"><h2>${escapeHtml(document.title)}</h2><p>${document.sections.length} sections. Choose a title to reveal its text.</p><div class="section-list">${document.sections.map(section => {
+  const documentRecordings = recordings.filter(recording => recording.file_id === document.file_id);
+  const totalDuration = documentRecordings.reduce((total, recording) => total + (Number(recording.duration_seconds) || 0), 0);
+  return `<div class="document-title parsed-document"><h2>${escapeHtml(document.title)}</h2><div class="document-recording-total"><span>TOTAL RECORDED TIME</span><strong>${formatDuration(totalDuration)}</strong><small>${documentRecordings.length} ${documentRecordings.length === 1 ? 'section recording' : 'section recordings'}</small></div><p>${document.sections.length} sections. Choose a title to reveal its text.</p><div class="section-list">${document.sections.map(section => {
     const open = expandedSections.has(section.id);
     const selected = selectedSection?.id === section.database_id;
     const linkedRecording = recordings.find(recording => recording.file_id === document.file_id && recording.section_id === section.database_id);
-    return `<article class="document-section-item${open ? ' open' : ''}"><div class="section-header"><div class="section-title-area"><button class="section-toggle-icon" data-section="${section.id}" aria-label="${open ? 'Collapse' : 'Expand'} ${escapeHtml(section.title)}">${open ? '−' : '+'}</button><button class="section-title" data-section="${section.id}" aria-expanded="${open}"><span>${escapeHtml(section.title)}</span></button></div><div class="section-tools"><div class="section-icon-stack">${linkedRecording ? `<button class="section-recording-link" data-section-recording="${escapeHtml(linkedRecording.id)}" aria-label="Open recording for ${escapeHtml(section.title)}">▶</button>` : ''}</div><div class="section-action-stack"><button class="section-record${selected ? ' selected' : ''}" data-record-section="${section.database_id}">${selected ? 'Selected' : 'Record section'}</button>${renderSectionRecordingStatus(linkedRecording)}</div></div></div>${open ? renderSectionBodyForRecording(section) : ''}</article>`;
+    return `<article class="document-section-item${open ? ' open' : ''}"><div class="section-header"><div class="section-title-area"><button class="section-toggle-icon" data-section="${section.id}" aria-label="${open ? 'Collapse' : 'Expand'} ${escapeHtml(section.title)}">${open ? '−' : '+'}</button><button class="section-title" data-section="${section.id}" aria-expanded="${open}"><span>${escapeHtml(section.title)}</span>${linkedRecording ? `<em>${formatDuration(linkedRecording.duration_seconds)}</em>` : ''}</button></div><div class="section-tools"><button class="section-record${selected ? ' selected' : ''}" data-record-section="${section.database_id}">${selected ? 'Selected' : 'Record section'}</button></div></div>${open ? `${renderSectionAudioPlayer(linkedRecording)}${renderSectionBodyForRecording(section)}` : ''}</article>`;
   }).join('')}</div></div>`;
 }
 

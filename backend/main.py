@@ -1195,6 +1195,7 @@ def persisted_file_relative_path(file_id: int | None) -> str | None:
 
 def recording_payload(row: sqlite3.Row) -> dict[str, object]:
     path = RECORDINGS_DIR / row["filename"]
+    duration_seconds = audio_duration_seconds(path) if path.exists() else 0
     display_name = Path(row["filename"]).stem
     if row["section_title"]:
         recording_date = str(row["created_at"])[:10]
@@ -1205,6 +1206,7 @@ def recording_payload(row: sqlite3.Row) -> dict[str, object]:
         "url": f"/recordings/{row['filename']}",
         "created_at": row["created_at"],
         "size": path.stat().st_size if path.exists() else 0,
+        "duration_seconds": round(duration_seconds, 2),
         "file_id": row["file_id"],
         "section_id": row["section_id"],
         "document_name": row["document_name"],
