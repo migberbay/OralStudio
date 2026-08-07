@@ -9,6 +9,7 @@ let comparisonAliases = [];
 const DEFAULT_COMPARISON_SETTINGS = { single_word_threshold: .78, split_merge_threshold: .93, phonetic_threshold: .65, max_word_span: 3 };
 let comparisonSettings = { ...DEFAULT_COMPARISON_SETTINGS };
 let comparisonSettingsFeedback = '';
+let speechProfile = null;
 let selectedRecordingId = null;
 let associationLibraryOpen = false;
 let recordingsError = '';
@@ -189,6 +190,20 @@ function renderAssociationLibrary() {
   return `<section class="document-section"><div class="section-eyebrow">PROJECT SETTINGS</div><div class="document-card association-library-card"><div class="document-toolbar"><div class="doc-type"><span class="doc-icon">=</span>MATCH SETTINGS</div></div><div class="document-title"><h2>Comparison settings</h2><p>These controls only affect <strong>pink probable matches</strong>, which receive credit. Exact matches remain green regardless of these values; red and yellow words remain unmatched.</p><details class="settings-guide" open><summary>How the matching controls work</summary><p>Each percentage is the minimum confidence required before the program treats a near-match as probably the same thing. Lower values are more forgiving and can improve speech-recognition mistakes, but they also increase the chance of crediting genuinely different words.</p><p>These controls do not recognise paraphrases with different meaning or word order. For those, add a phrase association after reviewing the comparison. Spoken number phrases and digits are normalised separately, so they are not controlled here.</p></details><div class="match-settings"><label>Single-word tolerance <output id="single-word-value">${percent(comparisonSettings.single_word_threshold)}%</output><input id="single-word-threshold" type="range" min="60" max="95" value="${percent(comparisonSettings.single_word_threshold)}"><small><strong>Default: 78%.</strong> Used for one source word against one spoken word after case, accents and punctuation have been normalised. Lower this slightly if recogniser substitutions such as similar endings are repeatedly rejected; raise it if unrelated words are turning pink.</small></label><label>Split / merged wording <output id="split-merge-value">${percent(comparisonSettings.split_merge_threshold)}%</output><input id="split-merge-threshold" type="range" min="75" max="99" value="${percent(comparisonSettings.split_merge_threshold)}"><small><strong>Default: 93%.</strong> Used only when one side is one word and the other is a short word span, for example <em>pluriactividad</em> versus <em>pluria actividad</em>. This stays deliberately strict so an added article or a separate omitted word is not accidentally forgiven.</small></label><label>Phonetic tolerance <output id="phonetic-value">${percent(comparisonSettings.phonetic_threshold)}%</output><input id="phonetic-threshold" type="range" min="55" max="90" value="${percent(comparisonSettings.phonetic_threshold)}"><small><strong>Default: 65%.</strong> A secondary check for Spanish words of at least five letters whose consonant sound pattern is similar. Lower values allow more sound-alike recognition mistakes; higher values require closer spelling and sound evidence.</small></label><label>Maximum phrase span <select id="max-word-span"><option value="1"${comparisonSettings.max_word_span === 1 ? ' selected' : ''}>One word</option><option value="2"${comparisonSettings.max_word_span === 2 ? ' selected' : ''}>Up to two words</option><option value="3"${comparisonSettings.max_word_span === 3 ? ' selected' : ''}>Up to three words</option></select><small><strong>Default: up to three words.</strong> Sets the largest token group considered for a split or merged-word check. It does not match entire paraphrased phrases; larger spans make matching slower and less conservative.</small></label><div class="settings-actions"><button id="save-comparison-settings" class="settings-save">Save matching settings</button><button id="restore-comparison-defaults" class="secondary-button">Restore recommended defaults</button></div><p class="settings-note">Saving recalculates completed comparisons using the selected values. Restoring fills in the recommended values; save them to apply them project-wide.</p></div><div class="settings-divider"></div><h2>Phrase associations</h2><p>Project-wide equivalents you have explicitly confirmed.</p><div class="association-library-list"><ul class="association-list">${comparisonAliases.length ? renderAssociationRows(comparisonAliases, true) : '<li class="association-empty">No saved associations yet. Select phrases in a recording comparison to add one.</li>'}</ul></div></div></div></section>`;
 }
 
+function renderSpeechProfile() {
+  const guide = document.querySelector('.settings-guide');
+  if (!guide) return;
+  if (!speechProfile) {
+    guide.insertAdjacentHTML('beforebegin', '<section class="speech-profile unavailable"><div class="section-eyebrow">SPEECH RECOGNITION</div><strong>Model information unavailable</strong><p>Start the local backend to see the active transcription model.</p></section>');
+    return;
+  }
+  const vram = speechProfile.gpu_detected ? `${(Number(speechProfile.vram_mb) / 1024).toFixed(1)} GB VRAM detected` : 'No compatible NVIDIA GPU detected';
+  const driverHelp = speechProfile.gpu_detected
+    ? '<p class="speech-profile-note">The model was chosen automatically from available VRAM. Restart the backend after a hardware or driver change to check again.</p>'
+    : `<p class="speech-profile-note">GPU transcription needs an NVIDIA driver. <a href="${escapeHtml(speechProfile.driver_download_url)}" target="_blank" rel="noreferrer">Download or update the NVIDIA driver</a>, then restart the backend. Until then, transcription uses the CPU.</p>`;
+  guide.insertAdjacentHTML('beforebegin', `<section class="speech-profile${speechProfile.gpu_detected ? '' : ' cpu'}"><div class="section-eyebrow">SPEECH RECOGNITION</div><div class="speech-profile-heading"><div><strong>${escapeHtml(speechProfile.model)}</strong><span>${escapeHtml(speechProfile.selection)}</span></div><b>${escapeHtml(speechProfile.device)}</b></div><dl><div><dt>Model</dt><dd>${escapeHtml(speechProfile.model)}</dd></div><div><dt>Compute</dt><dd>${escapeHtml(speechProfile.compute_type)}</dd></div><div><dt>Hardware</dt><dd>${escapeHtml(vram)}</dd></div></dl>${driverHelp}</section>`);
+}
+
 function renderTranscript(recording) {
   if (recording.transcript_status === 'queued' || recording.transcript_status === 'processing') return renderRecordingTranscriptionProgress(recording);
   if (recording.transcript_status === 'failed') return `<div class="transcript-state error">Transcription failed: ${escapeHtml(recording.transcription_error || 'Unknown error')}</div>`;
@@ -292,6 +307,7 @@ function render() {
     </section>
   </main>`;
   bindEvents();
+  if (associationLibraryOpen) renderSpeechProfile();
   if (showMicrophone) populateMics();
 }
 
@@ -319,7 +335,7 @@ function bindEvents() {
   document.querySelectorAll('[data-section-recording]').forEach(button => button.addEventListener('click', event => {
     event.stopPropagation(); selectedRecordingId = button.dataset.sectionRecording; associationLibraryOpen = false; comparisonSelection.clear(); render();
   }));
-  document.querySelector('#open-association-library')?.addEventListener('click', () => { associationLibraryOpen = true; selectedRecordingId = null; comparisonSelection.clear(); render(); });
+  document.querySelector('#open-association-library')?.addEventListener('click', () => { associationLibraryOpen = true; selectedRecordingId = null; comparisonSelection.clear(); render(); loadSpeechProfile().then(render); });
   document.querySelector('#new-folder').addEventListener('click', () => createItem('folder'));
   document.querySelector('#new-file').addEventListener('click', () => createItem('file'));
   document.querySelector('#upload-document').addEventListener('click', () => document.querySelector('#document-upload').click());
@@ -514,6 +530,15 @@ async function loadComparisonSettings() {
   try { const response = await fetch('/api/comparison-settings'); if (response.ok) comparisonSettings = await response.json(); } catch { /* Backend-free mode uses defaults. */ }
 }
 
+async function loadSpeechProfile() {
+  try {
+    const response = await fetch('/api/system/speech-profile');
+    speechProfile = response.ok ? await response.json() : null;
+  } catch {
+    speechProfile = null;
+  }
+}
+
 function connectPendingProgressStreams() {
   recordings.filter(recording => ['queued', 'processing'].includes(recording.transcript_status)).forEach(recording => connectProgressStream(recording.id));
 }
@@ -611,4 +636,4 @@ function updateInputLevel() {
   levelFrame = requestAnimationFrame(updateInputLevel);
 }
 
-Promise.all([loadContentTree(), loadRecordings(), loadComparisonAliases(), loadComparisonSettings()]).finally(() => { render(); loadSelectedDocx(); });
+Promise.all([loadContentTree(), loadRecordings(), loadComparisonAliases(), loadComparisonSettings(), loadSpeechProfile()]).finally(() => { render(); loadSelectedDocx(); });

@@ -1249,6 +1249,22 @@ def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/system/speech-profile")
+def speech_profile() -> dict[str, object]:
+    overridden = any(os.getenv(name) for name in (
+        "ORAL_STUDIO_WHISPER_MODEL", "ORAL_STUDIO_WHISPER_DEVICE", "ORAL_STUDIO_WHISPER_COMPUTE",
+    ))
+    return {
+        "model": WHISPER_MODEL_NAME,
+        "device": WHISPER_DEVICE,
+        "compute_type": WHISPER_COMPUTE_TYPE,
+        "vram_mb": WHISPER_VRAM_MB,
+        "gpu_detected": WHISPER_VRAM_MB > 0,
+        "selection": "environment override" if overridden else "automatic VRAM selection",
+        "driver_download_url": "https://www.nvidia.com/en-us/drivers/",
+    }
+
+
 @app.get("/api/content/tree")
 def get_content_tree() -> dict:
     sync_content_files()
