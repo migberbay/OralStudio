@@ -171,6 +171,12 @@ function renderSectionAudioPlayer(recording) {
   return `<div class="section-audio-player"><div class="section-audio-meta"><div><span>SECTION RECORDING</span><strong>${formatDuration(recording.duration_seconds)}</strong></div><button class="section-comparison-link" data-section-recording="${escapeHtml(recording.id)}">${escapeHtml(score)} · Details</button></div><audio controls preload="metadata" src="${escapeHtml(recording.url)}"></audio></div>`;
 }
 
+function sectionRecordingSummary(recording) {
+  const duration = formatDuration(recording.duration_seconds);
+  const score = Number.isFinite(Number(recording.match_score)) ? `${Math.round(Number(recording.match_score))}% match` : '';
+  return score ? `${duration} · ${score}` : duration;
+}
+
 function renderParsedDocumentForRecording(document) {
   if (documentLoadingId) return '<div class="document-title"><h2>Loading document...</h2><p>Reading its sections and formatting.</p></div>';
   if (documentError) return `<div class="document-title"><h2>Could not read this document</h2><p>${escapeHtml(documentError)}</p></div>`;
@@ -182,7 +188,7 @@ function renderParsedDocumentForRecording(document) {
     const open = expandedSections.has(section.id);
     const selected = selectedSection?.id === section.database_id;
     const linkedRecording = recordings.find(recording => recording.file_id === document.file_id && recording.section_id === section.database_id);
-    return `<article class="document-section-item${open ? ' open' : ''}"><div class="section-header"><div class="section-title-area"><button class="section-toggle-icon" data-section="${section.id}" aria-label="${open ? 'Collapse' : 'Expand'} ${escapeHtml(section.title)}">${open ? '−' : '+'}</button><button class="section-title" data-section="${section.id}" aria-expanded="${open}"><span>${escapeHtml(section.title)}</span>${linkedRecording ? `<em>${formatDuration(linkedRecording.duration_seconds)}</em>` : ''}</button></div><div class="section-tools"><button class="section-record${selected ? ' selected' : ''}" data-record-section="${section.database_id}">${selected ? 'Selected' : 'Record section'}</button></div></div>${open ? `${renderSectionAudioPlayer(linkedRecording)}${renderSectionBodyForRecording(section)}` : ''}</article>`;
+    return `<article class="document-section-item${open ? ' open' : ''}"><div class="section-header"><div class="section-title-area"><button class="section-toggle-icon" data-section="${section.id}" aria-label="${open ? 'Collapse' : 'Expand'} ${escapeHtml(section.title)}">${open ? '−' : '+'}</button><button class="section-title" data-section="${section.id}" aria-expanded="${open}"><span>${escapeHtml(section.title)}</span>${linkedRecording ? `<em>${escapeHtml(sectionRecordingSummary(linkedRecording))}</em>` : ''}</button></div><div class="section-tools"><button class="section-record${selected ? ' selected' : ''}" data-record-section="${section.database_id}">${selected ? 'Selected' : 'Record section'}</button></div></div>${open ? `${renderSectionAudioPlayer(linkedRecording)}${renderSectionBodyForRecording(section)}` : ''}</article>`;
   }).join('')}</div></div>`;
 }
 
