@@ -16,6 +16,26 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     throw 'Windows Package Manager (winget) was not found. Install App Installer from the Microsoft Store, then run install.cmd again.'
 }
 
+$driverDownloadUrl = 'https://www.nvidia.com/en-us/drivers/'
+$nvidiaSmiPath = (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue).Source
+if (-not $nvidiaSmiPath) {
+    $commonNvidiaSmi = Join-Path ${env:ProgramFiles} 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'
+    if (Test-Path -LiteralPath $commonNvidiaSmi) {
+        $nvidiaSmiPath = $commonNvidiaSmi
+    }
+}
+$cudaReady = $false
+if ($nvidiaSmiPath) {
+    & $nvidiaSmiPath --query-gpu=name,memory.total --format=csv,noheader,nounits *> $null
+    $cudaReady = $LASTEXITCODE -eq 0
+}
+if (-not $cudaReady) {
+    Write-Warning 'NVIDIA CUDA was not detected through nvidia-smi.'
+    Write-Host 'GPU transcription requires a current NVIDIA driver. Download one here:' -ForegroundColor Yellow
+    Write-Host "  $driverDownloadUrl" -ForegroundColor Cyan
+    Write-Host 'Installation will continue; without a compatible NVIDIA driver, the app will use CPU transcription.'
+}
+
 $pythonInstallCandidates = @(
     (Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe" -File -ErrorAction SilentlyContinue),
     (Get-ChildItem "$env:ProgramFiles\Python*\python.exe" -File -ErrorAction SilentlyContinue),

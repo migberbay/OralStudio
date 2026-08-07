@@ -11,7 +11,7 @@ This project includes a first-time installer for a machine with no Python or Nod
 3. Run `install.cmd` by double-clicking it or from Command Prompt.
 4. Allow Windows Package Manager (`winget`) to install Python and Node.js if asked.
 
-The installer creates a local `.venv`, installs Python and frontend dependencies, and builds the frontend to verify the setup. It requires Windows 10/11 with `winget`; if it is missing, install **App Installer** from the Microsoft Store and run the installer again.
+The installer checks `nvidia-smi` before installing. If NVIDIA CUDA is unavailable, it prints the official [NVIDIA driver download page](https://www.nvidia.com/en-us/drivers/) and continues with a CPU-compatible installation. It creates a local `.venv`, installs Python and frontend dependencies, and builds the frontend to verify the setup. It requires Windows 10/11 with `winget`; if it is missing, install **App Installer** from the Microsoft Store and run the installer again.
 
 ## Start the app
 
