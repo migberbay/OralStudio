@@ -39,6 +39,8 @@ The speech model is downloaded automatically when the first recording is process
 
 Downloaded models live in `data/models/` and are intentionally ignored by Git.
 
+GPUs with CUDA compute capability below 7.0 use CUDA INT8 instead of FP16, even when they have enough VRAM for a larger model. This supports cards such as the GTX 10-series, which do not provide efficient FP16/Tensor-Core inference.
+
 ## Documents and sections
 
 Put working documents under `Content/`, either through the app or directly on disk. DOCX section parsing is designed for the source template used by this project:

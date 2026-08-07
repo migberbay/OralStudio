@@ -26,11 +26,13 @@ If the microphone is unavailable from another device, use the HTTPS Vite URL—n
 
 At startup, `backend/main.py` uses `nvidia-smi` to detect the largest NVIDIA GPU VRAM capacity and selects a Faster-Whisper model automatically. Never hardcode a GPU model name as the normal default. The selection balances accuracy with VRAM headroom:
 
-- >= 7500 MB: `large-v3`, CUDA FP16
-- >= 5500 MB: `medium`, CUDA FP16
-- >= 3500 MB: `small`, CUDA INT8/FP16
-- > 0 MB: `base`, CUDA INT8/FP16
+- >= 7500 MB: `large-v3`
+- >= 5500 MB: `medium`
+- >= 3500 MB: `small`
+- > 0 MB: `base`
 - no detected NVIDIA GPU: `small`, CPU INT8
+
+CUDA compute capability is checked as well: capability 7.0 or newer uses CUDA FP16; older supported GPUs use CUDA `int8_float32` because CTranslate2 rejects inefficient FP16 on pre-Tensor-Core hardware. If a CUDA model still cannot load, the backend retries CUDA INT8 and then a small CPU INT8 model.
 
 `ORAL_STUDIO_WHISPER_MODEL`, `ORAL_STUDIO_WHISPER_DEVICE`, and `ORAL_STUDIO_WHISPER_COMPUTE` are troubleshooting overrides only. Preserve automatic behavior for normal users. GPU transcription is serialised with `_transcription_lock` to prevent concurrent recordings competing for VRAM.
 

@@ -49,12 +49,17 @@ ALLOWED_DOCUMENT_EXTENSIONS = {".doc", ".docx", ".pdf", ".txt", ".md", ".rtf", "
 WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 WORD = f"{{{WORD_NS}}}"
 NS = {"w": WORD_NS}
-def detect_gpu_vram_mb() -> int:
-    """Return the largest NVIDIA GPU's VRAM, or zero when CUDA is unavailable."""
+def nvidia_smi_executable() -> str | None:
     nvidia_smi = shutil.which("nvidia-smi")
     if not nvidia_smi:
         common_path = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "NVIDIA Corporation/NVSMI/nvidia-smi.exe"
         nvidia_smi = str(common_path) if common_path.exists() else None
+    return nvidia_smi
+
+
+def detect_gpu_vram_mb() -> int:
+    """Return the largest NVIDIA GPU's VRAM, or zero when CUDA is unavailable."""
+    nvidia_smi = nvidia_smi_executable()
     if not nvidia_smi:
         return 0
     try:
@@ -68,27 +73,48 @@ def detect_gpu_vram_mb() -> int:
         return 0
 
 
-def choose_whisper_profile(vram_mb: int) -> tuple[str, str, str]:
-    """Choose a model from available VRAM, leaving headroom for the application."""
+def detect_gpu_compute_capability() -> float:
+    """Return the strongest CUDA compute capability reported by NVIDIA, if any."""
+    nvidia_smi = nvidia_smi_executable()
+    if not nvidia_smi:
+        return 0
+    try:
+        result = subprocess.run(
+            [nvidia_smi, "--query-gpu=compute_cap", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=3, check=True,
+        )
+        values = [float(value.strip()) for value in result.stdout.splitlines() if value.strip()]
+        return max(values, default=0)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
+def choose_whisper_profile(vram_mb: int, compute_capability: float) -> tuple[str, str, str]:
+    """Choose a model from VRAM and FP16 capability, leaving headroom for the application."""
+    # CTranslate2 deliberately rejects fast FP16 on pre-Tensor-Core GPUs.
+    # CUDA INT8 works from compute capability 6.1 and avoids that failure.
+    gpu_compute = "float16" if compute_capability >= 7.0 else "int8_float32"
     if vram_mb >= 7500:
-        return "large-v3", "cuda", "float16"
+        return "large-v3", "cuda", gpu_compute
     if vram_mb >= 5500:
-        return "medium", "cuda", "float16"
+        return "medium", "cuda", gpu_compute
     if vram_mb >= 3500:
-        return "small", "cuda", "int8_float16"
+        return "small", "cuda", gpu_compute
     if vram_mb > 0:
-        return "base", "cuda", "int8_float16"
+        return "base", "cuda", gpu_compute
     return "small", "cpu", "int8"
 
 
 WHISPER_VRAM_MB = detect_gpu_vram_mb()
-_default_model, _default_device, _default_compute = choose_whisper_profile(WHISPER_VRAM_MB)
+WHISPER_COMPUTE_CAPABILITY = detect_gpu_compute_capability()
+_default_model, _default_device, _default_compute = choose_whisper_profile(WHISPER_VRAM_MB, WHISPER_COMPUTE_CAPABILITY)
 # Environment variables remain an escape hatch for troubleshooting, but a
 # fresh installation automatically selects the model from detected VRAM.
 WHISPER_MODEL_NAME = os.getenv("ORAL_STUDIO_WHISPER_MODEL", _default_model)
 WHISPER_DEVICE = os.getenv("ORAL_STUDIO_WHISPER_DEVICE", _default_device)
 WHISPER_COMPUTE_TYPE = os.getenv("ORAL_STUDIO_WHISPER_COMPUTE", _default_compute)
-print(f"Whisper profile: {WHISPER_MODEL_NAME} / {WHISPER_DEVICE} / {WHISPER_COMPUTE_TYPE} (GPU VRAM: {WHISPER_VRAM_MB} MB)")
+WHISPER_SELECTION = "environment override" if any(os.getenv(name) for name in ("ORAL_STUDIO_WHISPER_MODEL", "ORAL_STUDIO_WHISPER_DEVICE", "ORAL_STUDIO_WHISPER_COMPUTE")) else "automatic VRAM/capability selection"
+print(f"Whisper profile: {WHISPER_MODEL_NAME} / {WHISPER_DEVICE} / {WHISPER_COMPUTE_TYPE} (GPU VRAM: {WHISPER_VRAM_MB} MB, compute capability: {WHISPER_COMPUTE_CAPABILITY or 'unavailable'})")
 _whisper_model = None
 _cuda_dll_handles = []
 _progress_subscribers: dict[str, list[queue.Queue[dict[str, object]]]] = {}
@@ -1000,18 +1026,40 @@ def align_transcript_chunked(source_text: str, spoken_text: str, aliases: list[s
 
 
 def whisper_model():
-    global _whisper_model
+    global _whisper_model, WHISPER_MODEL_NAME, WHISPER_DEVICE, WHISPER_COMPUTE_TYPE, WHISPER_SELECTION
     if _whisper_model is None:
         try:
             from faster_whisper import WhisperModel
         except ImportError as error:
             raise RuntimeError("Speech recognition is not installed. Run python -m pip install -r requirements.txt.") from error
-        _whisper_model = WhisperModel(
-            WHISPER_MODEL_NAME,
-            device=WHISPER_DEVICE,
-            compute_type=WHISPER_COMPUTE_TYPE,
-            download_root=str(MODEL_DIR),
-        )
+        try:
+            _whisper_model = WhisperModel(
+                WHISPER_MODEL_NAME,
+                device=WHISPER_DEVICE,
+                compute_type=WHISPER_COMPUTE_TYPE,
+                download_root=str(MODEL_DIR),
+            )
+        except RuntimeError as first_error:
+            # Protect against driver/backend combinations that report a GPU but
+            # reject the selected compute type. Prefer CUDA INT8, then a small
+            # CPU model, so a recording never fails solely at model loading.
+            fallbacks = []
+            if WHISPER_DEVICE == "cuda" and WHISPER_COMPUTE_TYPE != "int8_float32":
+                fallbacks.append((WHISPER_MODEL_NAME, "cuda", "int8_float32", "CUDA INT8 fallback"))
+            fallbacks.append(("small", "cpu", "int8", "CPU fallback after CUDA model load failed"))
+            for model_name, device, compute_type, selection in fallbacks:
+                try:
+                    _whisper_model = WhisperModel(
+                        model_name, device=device, compute_type=compute_type, download_root=str(MODEL_DIR),
+                    )
+                    WHISPER_MODEL_NAME, WHISPER_DEVICE, WHISPER_COMPUTE_TYPE = model_name, device, compute_type
+                    WHISPER_SELECTION = selection
+                    print(f"Whisper fallback selected: {model_name} / {device} / {compute_type}")
+                    break
+                except RuntimeError:
+                    continue
+            if _whisper_model is None:
+                raise first_error
     return _whisper_model
 
 
@@ -1253,16 +1301,14 @@ def health_check() -> dict[str, str]:
 
 @app.get("/api/system/speech-profile")
 def speech_profile() -> dict[str, object]:
-    overridden = any(os.getenv(name) for name in (
-        "ORAL_STUDIO_WHISPER_MODEL", "ORAL_STUDIO_WHISPER_DEVICE", "ORAL_STUDIO_WHISPER_COMPUTE",
-    ))
     return {
         "model": WHISPER_MODEL_NAME,
         "device": WHISPER_DEVICE,
         "compute_type": WHISPER_COMPUTE_TYPE,
         "vram_mb": WHISPER_VRAM_MB,
+        "compute_capability": WHISPER_COMPUTE_CAPABILITY,
         "gpu_detected": WHISPER_VRAM_MB > 0,
-        "selection": "environment override" if overridden else "automatic VRAM selection",
+        "selection": WHISPER_SELECTION,
         "driver_download_url": "https://www.nvidia.com/en-us/drivers/",
     }
 
